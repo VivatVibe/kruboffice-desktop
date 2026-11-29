@@ -1,0 +1,95 @@
+# Maintainer: VivatVibe <vivat.lersupan@gmail.com>
+pkgname=kruboffice
+pkgver=0.9.0
+pkgrel=1
+pkgdesc="KrubOffice: documents, spreadsheets and presentations in one app (KhianKrub, KhitKrub, PhutKrub)"
+arch=('x86_64' 'aarch64')
+url="https://kruboffice.app/"
+license=('MIT' 'Apache-2.0')
+depends=('glibc' 'gcc-libs' 'alsa-lib' 'hicolor-icon-theme')
+makedepends=('cargo' 'git' 'pkgconf' 'python' 'libxkbcommon' 'wayland' 'libx11')
+optdepends=(
+  'vulkan-icd-loader: hardware-accelerated Vulkan rendering'
+  'libxkbcommon-x11: X11 keyboard support'
+  'xdg-desktop-portal: native file dialogs'
+  'zenity: fallback file dialogs'
+  'noto-fonts-thai: system Thai fonts'
+)
+_craft_fonts_rev='aced4137c022f1f587624d48e81ec77e1914a9cc'
+source=(
+  "kruboffice-desktop::git+https://github.com/chanonss/kruboffice-desktop.git#tag=v${pkgver}"
+  "craft-fonts::git+https://github.com/storytold/craft-fonts.git#commit=${_craft_fonts_rev}"
+  "Sarabun-Regular.ttf::https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-Regular.ttf"
+  "Sarabun-SemiBold.ttf::https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-SemiBold.ttf"
+  "Sarabun-OFL.txt::https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/OFL.txt"
+)
+sha256sums=(
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+)
+options=('!lto')
+
+build() {
+  export CRAFT_FONTS_DIR="${srcdir}/craft-fonts"
+  export CARGO_TARGET_DIR="${srcdir}/target"
+
+  local root="${srcdir}/kruboffice-desktop"
+  export WORDCRAFT_BUILD_SHA
+  export GRIDCRAFT_BUILD_SHA
+  export DECKCRAFT_BUILD_SHA
+  WORDCRAFT_BUILD_SHA="$(python3 -c "import json; print(json.load(open('${root}/packaging/sources.json'))['khiankrub']['ref'])")"
+  GRIDCRAFT_BUILD_SHA="$(python3 -c "import json; print(json.load(open('${root}/packaging/sources.json'))['khitkrub']['ref'])")"
+  DECKCRAFT_BUILD_SHA="$(python3 -c "import json; print(json.load(open('${root}/packaging/sources.json'))['phutkrub']['ref'])")"
+
+  (cd "${root}" && cargo build --release --locked -p kruboffice)
+  (cd "${root}/sources/khiankrub" && cargo build --release --locked -p wordcraft)
+  (cd "${root}/sources/khitkrub" && cargo build --release --locked -p gridcraft)
+  (cd "${root}/sources/phutkrub" && cargo build --release --locked -p deckcraft)
+}
+
+package() {
+  local root="${srcdir}/kruboffice-desktop"
+  local target="${srcdir}/target/release"
+  local lib="${pkgdir}/usr/lib/kruboffice"
+
+  install -d \
+    "${lib}/fonts" \
+    "${lib}/icons" \
+    "${pkgdir}/usr/bin" \
+    "${pkgdir}/usr/share/applications" \
+    "${pkgdir}/usr/share/icons/hicolor/512x512/apps" \
+    "${pkgdir}/usr/share/icons/hicolor/192x192/apps" \
+    "${pkgdir}/usr/share/doc/kruboffice" \
+    "${pkgdir}/usr/share/licenses/kruboffice"
+
+  install -m0755 "${target}/kruboffice" "${lib}/kruboffice"
+  install -m0755 "${target}/wordcraft" "${lib}/khiankrub"
+  install -m0755 "${target}/gridcraft" "${lib}/khitkrub"
+  install -m0755 "${target}/deckcraft" "${lib}/phutkrub"
+  ln -s ../lib/kruboffice/kruboffice "${pkgdir}/usr/bin/kruboffice"
+
+  install -m0644 "${srcdir}/Sarabun-Regular.ttf" "${lib}/fonts/Sarabun-Regular.ttf"
+  install -m0644 "${srcdir}/Sarabun-SemiBold.ttf" "${lib}/fonts/Sarabun-SemiBold.ttf"
+  install -m0644 "${srcdir}/Sarabun-OFL.txt" "${lib}/fonts/OFL.txt"
+
+  install -m0644 "${root}/sources/khiankrub/assets/app-icon/khiankrub-192.png" "${lib}/icons/"
+  install -m0644 "${root}/sources/khitkrub/assets/app-icon/khitkrub-192.png" "${lib}/icons/"
+  install -m0644 "${root}/sources/phutkrub/assets/app-icon/phutkrub-192.png" "${lib}/icons/"
+
+  install -m0644 "${root}/packaging/windows/kruboffice-512.png" \
+    "${pkgdir}/usr/share/icons/hicolor/512x512/apps/kruboffice.png"
+  for app in khiankrub khitkrub phutkrub; do
+    install -m0644 "${lib}/icons/${app}-192.png" \
+      "${pkgdir}/usr/share/icons/hicolor/192x192/apps/kruboffice-${app}.png"
+  done
+
+  python3 -I "${root}/packaging/linux/make_desktop.py" \
+    "${root}/packaging/types.txt" \
+    "${pkgdir}/usr/share/applications/kruboffice.desktop"
+
+  install -m0644 "${root}/LICENSE-MIT" "${root}/LICENSE-APACHE" "${pkgdir}/usr/share/licenses/kruboffice/"
+  install -m0644 "${root}/LICENSE-MIT" "${root}/LICENSE-APACHE" "${pkgdir}/usr/share/doc/kruboffice/"
+}
