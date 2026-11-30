@@ -1,0 +1,186 @@
+name: Sync Upstream & Build Arch ARM64
+
+on:
+  schedule:
+    # Check chanonss/kruboffice-desktop every 6 hours.
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force rebuild even if the Arch ARM64 release already exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-arch-arm64
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      needs_build: ${{ steps.sync.outputs.needs_build }}
+      version: ${{ steps.sync.outputs.version }}
+      release_tag: ${{ steps.sync.outputs.release_tag }}
+      upstream_sha: ${{ steps.sync.outputs.upstream_sha }}
+      craft_fonts_repo: ${{ steps.sync.outputs.craft_fonts_repo }}
+      craft_fonts_ref: ${{ steps.sync.outputs.craft_fonts_ref }}
+    steps:
+      - name: Check upstream chanonss/kruboffice-desktop for new release
+        id: sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORK_REPO: ${{ github.repository }}
+          FORCE: ${{ github.event.inputs.force || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          UPSTREAM = "chanonss/kruboffice-desktop"
+          FORK = os.environ["FORK_REPO"]
+          TOKEN = os.environ["GITHUB_TOKEN"]
+          FORCE = os.environ.get("FORCE", "false").lower() == "true"
+
+          def api_get(url, raw=False):
+              req = urllib.request.Request(url)
+              req.add_header("Authorization", f"Bearer {TOKEN}")
+              req.add_header("User-Agent", "kruboffice-arch-sync")
+              if not raw:
+                  req.add_header("Accept", "application/vnd.github+json")
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  data = r.read().decode("utf-8")
+              return data if raw else json.loads(data)
+
+          def out(k, v):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write(f"{k}={v}\n")
+
+          # 1. Pin to current upstream main HEAD SHA
+          head = api_get(f"https://api.github.com/repos/{UPSTREAM}/commits/main")
+          sha = head["sha"]
+
+          # 2. Read latest.json, sources/README.md, and packaging/sources.json at that SHA
+          latest = json.loads(api_get(f"https://raw.githubusercontent.com/{UPSTREAM}/{sha}/latest.json", raw=True))
+          version = latest["version"].strip()
+          sources_readme = api_get(f"https://raw.githubusercontent.com/{UPSTREAM}/{sha}/sources/README.md", raw=True)
+          sources_json = json.loads(api_get(f"https://raw.githubusercontent.com/{UPSTREAM}/{sha}/packaging/sources.json", raw=True))
+
+          craft_repo = sources_json["craft_fonts"]["repo"]
+          craft_ref = sources_json["craft_fonts"]["ref"]
+          release_tag = f"v{version}-arch-arm64"
+          expected_asset = f"kruboffice-{version}-1-aarch64.pkg.tar.zst"
+
+          print(f"Upstream main SHA: {sha}")
+          print(f"Upstream latest.json version: {version}")
+
+          # 3. Ensure export-sources.sh has already committed sources/ for this version
+          marker = f"bundled in KrubOffice {version}"
+          if marker not in sources_readme:
+              print(f"sources/README.md does not yet contain {marker!r}; waiting for upstream source export.")
+              out("needs_build", "false")
+              raise SystemExit(0)
+
+          # 4. Check if our fork already has this Arch ARM64 release asset
+          already_published = False
+          try:
+              rel = api_get(f"https://api.github.com/repos/{FORK}/releases/tags/{release_tag}")
+              assets = {a.get("name") for a in rel.get("assets", [])}
+              already_published = expected_asset in assets
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+
+          needs_build = FORCE or not already_published
+          print(f"Release {release_tag} already published: {already_published} | force={FORCE} | needs_build={needs_build}")
+
+          out("needs_build", "true" if needs_build else "false")
+          out("version", version)
+          out("release_tag", release_tag)
+          out("upstream_sha", sha)
+          out("craft_fonts_repo", craft_repo)
+          out("craft_fonts_ref", craft_ref)
+          PY
+
+  build-arm64:
+    needs: check
+    if: needs.check.outputs.needs_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout upstream KrubOffice source
+        uses: actions/checkout@v4
+        with:
+          repository: chanonss/kruboffice-desktop
+          ref: ${{ needs.check.outputs.upstream_sha }}
+          path: upstream-src
+
+      - name: Checkout craft-fonts
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.check.outputs.craft_fonts_repo }}
+          ref: ${{ needs.check.outputs.craft_fonts_ref }}
+          path: craft-fonts
+
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libarchive-tools zstd pkg-config curl python3 \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev \
+            libgtk-3-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            upstream-src/target
+          key: kruboffice-arm64-${{ hashFiles('upstream-src/Cargo.lock', 'upstream-src/sources/*/Cargo.lock') }}
+          restore-keys: kruboffice-arm64-
+
+      - name: Compile and package KrubOffice for Arch Linux ARM64
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: |
+          bash packaging/linux/build-arch.sh \
+            --source-root upstream-src \
+            --out-dir dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.check.outputs.release_tag }}"
+          VER="${{ needs.check.outputs.version }}"
+          SHA="${{ needs.check.outputs.upstream_sha }}"
+          FILES=(
+            "dist/kruboffice-${VER}-1-aarch64.pkg.tar.zst"
+            "dist/KrubOffice-${VER}-linux-aarch64.tar.gz"
+            "dist/SHA256SUMS-arch-aarch64"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            NOTES="$(printf '%s\n' \
+              "Automated Arch Linux ARM64 (\`aarch64\`) build synced from [chanonss/kruboffice-desktop](https://github.com/chanonss/kruboffice-desktop) v${VER} (\`${SHA:0:7}\`)." \
+              "" \
+              "### Install / Update on Omarchy or Arch Linux ARM" \
+              "\`\`\`bash" \
+              "sudo pacman -U kruboffice-${VER}-1-aarch64.pkg.tar.zst" \
+              "\`\`\`")"
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "KrubOffice v${VER} (Arch Linux ARM64)" \
+              --notes "$NOTES"
+          fi
