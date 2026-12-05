@@ -2,14 +2,16 @@ name: Sync Upstream & Build Arch ARM64
 
 on:
   schedule:
-    # Check chanonss/kruboffice-desktop every 6 hours.
-    - cron: "0 */6 * * *"
+    # Check chanonss/kruboffice-desktop every 30 minutes.
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       force:
         description: "Force rebuild even if the Arch ARM64 release already exists"
         type: boolean
         default: false
+  repository_dispatch:
+    types: [check-upstream]
 
 permissions:
   contents: write
@@ -114,6 +116,8 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Checkout upstream KrubOffice source
         uses: actions/checkout@v4
@@ -183,4 +187,36 @@ jobs:
             gh release create "$TAG" "${FILES[@]}" \
               --title "KrubOffice v${VER} (Arch Linux ARM64)" \
               --notes "$NOTES"
+          fi
+
+      - name: Record synced version on main
+        env:
+          VER: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.release_tag }}
+          SHA: ${{ needs.check.outputs.upstream_sha }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+
+          os.makedirs("packaging/linux/arch", exist_ok=True)
+          data = {
+              "version": os.environ["VER"],
+              "release_tag": os.environ["TAG"],
+              "upstream_sha": os.environ["SHA"],
+              "synced_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("packaging/linux/arch/last-synced.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packaging/linux/arch/last-synced.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Sync Arch ARM64 release metadata to v${VER}"
+            git fetch origin main
+            git rebase origin/main
+            git push origin HEAD:main
           fi

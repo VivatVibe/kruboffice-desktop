@@ -50,11 +50,12 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 trap 'rm -rf "$STAGE"' EXIT
 
+KHIANKRUB_SRC="${KHIANKRUB_SRC:-$ROOT/sources/khiankrub}"
+KHITKRUB_SRC="${KHITKRUB_SRC:-$ROOT/sources/khitkrub}"
+PHUTKRUB_SRC="${PHUTKRUB_SRC:-$ROOT/sources/phutkrub}"
+
 if [ -z "$FROM_DIR" ]; then
     # Build from sources/ in ROOT (or sibling checkouts if overridden)
-    KHIANKRUB_SRC="${KHIANKRUB_SRC:-$ROOT/sources/khiankrub}"
-    KHITKRUB_SRC="${KHITKRUB_SRC:-$ROOT/sources/khitkrub}"
-    PHUTKRUB_SRC="${PHUTKRUB_SRC:-$ROOT/sources/phutkrub}"
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
     export WORDCRAFT_BUILD_SHA="${WORDCRAFT_BUILD_SHA:-$(python3 -c "import json; print(json.load(open('$ROOT/packaging/sources.json'))['khiankrub']['ref'])")}"
     export GRIDCRAFT_BUILD_SHA="${GRIDCRAFT_BUILD_SHA:-$(python3 -c "import json; print(json.load(open('$ROOT/packaging/sources.json'))['khitkrub']['ref'])")}"
@@ -99,6 +100,24 @@ for f in Sarabun-Regular.ttf Sarabun-SemiBold.ttf OFL.txt; do
         curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/$f" -o "$LIB/fonts/$f"
     fi
 done
+
+# Lomaputta (GPL-2+ with font exception), KhianKrub's interface font on Linux (added in v0.10.0).
+if [ -f "$ROOT/packaging/lomaputta.py" ]; then
+    if [ -f "$KHIANKRUB_SRC/packaging/web/lomaputta-fonts.json" ]; then
+        python3 -I "$ROOT/packaging/lomaputta.py" "$LIB/fonts" "$KHIANKRUB_SRC"
+    else
+        for f in Lomaputta.ttf Lomaputta-Bold.ttf Lomaputta-src-20100602.tar.gz; do
+            if [ -n "$FROM_DIR" ] && [ -f "$FROM_DIR/fonts/$f" ]; then
+                cp "$FROM_DIR/fonts/$f" "$LIB/fonts/$f"
+            else
+                curl -fsSL -A "KrubOffice-build" "https://khiankrub.app/fonts/$f" -o "$LIB/fonts/$f"
+            fi
+        done
+        if [ -f "$ROOT/packaging/fonts/LICENSE-GPL-2.0.txt" ]; then
+            cp "$ROOT/packaging/fonts/LICENSE-GPL-2.0.txt" "$LIB/fonts/LICENSE-GPL-2.0.txt"
+        fi
+    fi
+fi
 
 cp "$ROOT/sources/khiankrub/assets/app-icon/khiankrub-192.png" \
    "$ROOT/sources/khitkrub/assets/app-icon/khitkrub-192.png" \
