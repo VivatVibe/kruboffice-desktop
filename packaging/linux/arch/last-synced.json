@@ -1,6 +1,6 @@
 {
-  "version": "0.14.0",
-  "release_tag": "v0.14.0-arch-arm64",
-  "upstream_sha": "d84b17ed3ca5ea43d8f5e76f0dcaef00b3b8ac91",
-  "synced_at": "2026-12-27T08:07:44Z"
+  "version": "0.14.1",
+  "release_tag": "v0.14.1-arch-arm64",
+  "upstream_sha": "412d0504539b7ebab4c8d02168ff48ea30b67f47",
+  "synced_at": "2026-12-31T08:57:10Z"
 }
